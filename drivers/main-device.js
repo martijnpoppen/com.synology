@@ -1,7 +1,7 @@
 const Homey = require('homey');
 const Synology = require('../lib/synology');
 const FTP = require('../lib/synology/ftp');
-const { sleep, hash, decrypt, encrypt, hoursMinutes, splitTime, removeFile, getFileName, getFilePath } = require('../lib/helpers');
+const { sleep, hash, decrypt, encrypt, hoursMinutes, splitTime, removeFile, getFileName, getFilePath, maskSettings } = require('../lib/helpers');
 
 module.exports = class mainDevice extends Homey.Device {
     async onInit() {
@@ -45,14 +45,23 @@ module.exports = class mainDevice extends Homey.Device {
     }
 
     async onSettings({ oldSettings, newSettings, changedKeys }) {
-        this.homey.app.log(`[Device] ${this.getName()} - oldSettings`, {...oldSettings, user: 'LOG', passwd: 'LOG'});
-        this.homey.app.log(`[Device] ${this.getName()} - newSettings`, {...newSettings, user: 'LOG', passwd: 'LOG'});
+        this.homey.app.log(`[Device] ${this.getName()} - oldSettings`, maskSettings(oldSettings));
+        this.homey.app.log(`[Device] ${this.getName()} - newSettings`, maskSettings(newSettings));
+
+        const newPassword = newSettings.passwd !== oldSettings.passwd;
+        const newOtp = !!newSettings.otp_code && newSettings.otp_code !== oldSettings.otp_code;
+
+        if(newOtp) {
+            // Throws when the login fails, so the settings are not saved
+            const device_id = await this.loginWithOtp(newSettings, newPassword);
+            newSettings = {...newSettings, device_id, otp_code: ''};
+        }
 
         if(this.onPollInterval || this.onOnOffPollInterval) {
             this.clearIntervals();
         }
 
-        if(newSettings.passwd !== oldSettings.passwd) {
+        if(newPassword) {
             await this.setSynoClient({...newSettings, passwd: encrypt(newSettings.passwd)});
         } else {
             await this.setSynoClient(newSettings);
@@ -63,9 +72,53 @@ module.exports = class mainDevice extends Homey.Device {
             await this.setCapabilityValuesInterval(newSettings.update_interval);
         }
 
-        if(newSettings.passwd !== oldSettings.passwd) {
-            this.savePassword(newSettings, 2000);
+        // Settings can't be changed while onSettings is pending, so these are saved with a delay
+        if(newPassword) {
+            this.savePassword(newSettings, 2000).catch(e => this.homey.app.error(e));
+        } else if(newOtp) {
+            this.saveDeviceId(newSettings.device_id, 2000).catch(e => this.homey.app.error(e));
         }
+
+        if(newOtp) {
+            this.checkOnOffState()
+                .then(() => this.setCapabilityValues())
+                .catch(e => this.homey.app.error(e));
+        }
+    }
+
+    /**
+     * Exchange a 2FA code for a new device token. Codes are only valid for a short time,
+     * so this has to happen right away instead of on the next poll.
+     */
+    async loginWithOtp(settings, plainPassword) {
+        try {
+            const client = new Synology({
+                ...settings,
+                passwd: plainPassword ? settings.passwd : decrypt(settings.passwd),
+                otp_code: String(settings.otp_code).replace(/\s/g, ''),
+                device_id: null
+            });
+            const login = await client._login();
+
+            if(!login.did) {
+                throw new Error('No device token received');
+            }
+
+            this.homey.app.log(`[Device] ${this.getName()} - loginWithOtp - new device token received`);
+
+            return login.did;
+        } catch (error) {
+            this.homey.app.error(`[Device] ${this.getName()} - loginWithOtp - error`, error);
+            throw new Error(this.homey.__("pair.error"));
+        }
+    }
+
+    async saveDeviceId(device_id, delay = 0) {
+        if(delay > 0) {
+            await sleep(delay);
+        }
+
+        await this.setSettings({device_id, otp_code: ''});
     }
 
     async savePassword(settings, delay = 0) {
@@ -84,7 +137,7 @@ module.exports = class mainDevice extends Homey.Device {
         
         await this.homey.app.setDebugLogging(settings.debug);
 
-        this.homey.app.log(`[Device] - ${this.getName()} => setSynoClient Got config`, {...this.config, user: 'LOG', passwd: 'LOG'});
+        this.homey.app.log(`[Device] - ${this.getName()} => setSynoClient Got config`, maskSettings(this.config));
 
         this._synoClient = await new Synology(this.config);
         this._ftp = await new FTP({...this.config, port: this.config.sftp_port, path_prefix: '/home/homey-synology/'});
@@ -234,6 +287,8 @@ module.exports = class mainDevice extends Homey.Device {
 
             this.homey.app.log(`[Device] ${this.getName()} - checkOnOffState`, powerState);
 
+            this.loginFailed = false;
+
             if(powerState && powerState.status === 200) {
                 await this.setValue('onoff', true);
                 await this.setValue('onoff_override', true);
@@ -247,14 +302,26 @@ module.exports = class mainDevice extends Homey.Device {
         } catch (e) {
             this.homey.app.log(`[Device] ${this.getName()} - checkOnOffState - error`, e);
 
-            if(e && (e.error && e.error === 498)) {
+            // A numeric code comes from DSM itself: the NAS is on, but refuses the login
+            const loginFailed = !!(e && e.error && typeof e.error.code === 'number');
+
+            if(loginFailed) {
+                await this.setValue('onoff', true);
+                await this.setValue('onoff_override', true);
+                await this.setWarning(this.homey.__("diskstation.login_failed", { code: e.error.code }));
+            } else if(e && (e.error && e.error === 498)) {
                 await this.setValue('onoff', true);
                 await this.setValue('onoff_override', true);
                 await this.unsetWarning();
             } else {
                 await this.setValue('onoff', false);
                 await this.setValue('onoff_override', false);
+
+                // Remove an old login warning, but keep the wake-up warning
+                if(this.loginFailed) await this.unsetWarning();
             }
+
+            this.loginFailed = loginFailed;
 
             await this.checkRebootState();
         }
@@ -305,7 +372,8 @@ module.exports = class mainDevice extends Homey.Device {
         try { 
             const state = this.getState();
             
-            if(!state.onoff) {
+            // Don't retry a refused login here, DSM blocks the IP address after too many attempts
+            if(!state.onoff || this.loginFailed) {
                 return;
             }
 
@@ -313,8 +381,9 @@ module.exports = class mainDevice extends Homey.Device {
             const diskUsageInfo = await this._synoClient.getDiskUsage();
             const systemUsageInfo = await this._synoClient.getSystemUsage();
 
-            if(deviceInfo.error || diskUsageInfo.error || systemUsageInfo.error) {
-                throw new Error(deviceInfo.error)
+            // Disk and system usage can fail on their own (e.g. missing rights), those values are skipped below
+            if(deviceInfo.error) {
+                throw new Error(JSON.stringify(deviceInfo.error))
             }
 
             const {temperature, temperature_warn, uptime, ram} = deviceInfo;

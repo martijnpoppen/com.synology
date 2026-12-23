@@ -16,7 +16,8 @@
     "shutdown": "Shutting down",
     "override_onoff": "Device is always-on",
     "quickaction_onoff": "Can't turn DiskStation on/off with this button",
-    "file_invalid": "Wrong file format"
+    "file_invalid": "Wrong file format",
+    "login_failed": "DiskStation is on, but the login failed (code __code__). Check your login or enter a new 2FA code in the device settings."
   },
   "helpers": {
     "days": "d",

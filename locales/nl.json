@@ -16,7 +16,8 @@
     "shutdown": "Afsluiten",
     "override_onoff": "DiskStation is altijd-aan",
     "quickaction_onoff": "DiskStation kan niet aan/uit gezet via deze knop",
-    "file_invalid": "Verkeerd bestandsformaat"
+    "file_invalid": "Verkeerd bestandsformaat",
+    "login_failed": "DiskStation staat aan, maar het inloggen is mislukt (code __code__). Controleer je login of vul een nieuwe 2FA code in bij de apparaatinstellingen."
   },
   "helpers": {
     "days": "d",

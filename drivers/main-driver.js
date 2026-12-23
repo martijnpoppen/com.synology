@@ -1,6 +1,6 @@
 const Homey = require('homey');
 const Synology = require('../lib/synology');
-const { encrypt } = require('../lib/helpers');
+const { encrypt, maskSettings } = require('../lib/helpers');
 
 module.exports = class mainDriver extends Homey.Driver {
     onInit() {
@@ -23,20 +23,20 @@ module.exports = class mainDriver extends Homey.Driver {
                     port: parseInt(data.port) || (data.secure ? 5001 : 5000),
                     user: data.username,
                     passwd: data.password,
-                    otp_code: parseInt(data.otp) || null,
+                    otp_code: String(data.otp || '').replace(/\s/g, '') || null,
                     device_id: null,
                     encrypted_password: true,
                     encrypted_password_fix: true,
                     version: 6,
                     timeout: 3000
                 };
-                this.homey.app.log(`[Driver] ${this.id} - got config`, this.config);
+                this.homey.app.log(`[Driver] ${this.id} - got config`, maskSettings(this.config));
     
                 this._synoClient = await new Synology(this.config);
 
                 if(this.config.otp_code) {
                     this.synoLogin = await this._synoClient._login();
-                    this.homey.app.log(`[Driver] ${this.id} - synoLogin`, this.synoLogin);
+                    this.homey.app.log(`[Driver] ${this.id} - synoLogin`, this.synoLogin && this.synoLogin.status);
                     if(this.synoLogin && this.synoLogin.did) {
                         this.config.device_id = this.synoLogin.did;
                         this.config.otp_code = null;
@@ -46,7 +46,7 @@ module.exports = class mainDriver extends Homey.Driver {
                 }
                 
                 this.synoData = await this._synoClient.getInfo();
-                this.homey.app.log(`[Driver] ${this.id} - got config`, this.config);
+                this.homey.app.log(`[Driver] ${this.id} - got config`, maskSettings(this.config));
             } catch (error) {
                 this.homey.app.log(`[Driver] - error`, error);
                 throw new Error(this.homey.__('pair.error'));
@@ -85,7 +85,7 @@ module.exports = class mainDriver extends Homey.Driver {
                 });
             }
 
-            this.homey.app.log("Found devices - ", results);
+            this.homey.app.log("Found devices - ", results.map((r) => ({...r, settings: maskSettings(r.settings)})));
 
             return results;
         });
