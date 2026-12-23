@@ -16,7 +16,8 @@
     "shutdown": "Herunterfahren",
     "override_onoff": "DiskStation ist immer-an",
     "quickaction_onoff": "DiskStation kann mit dieser Taste nicht ein-/ausgeschaltet werden",
-    "file_invalid": "Falsches Dateiformat"
+    "file_invalid": "Falsches Dateiformat",
+    "login_failed": "DiskStation ist an, aber die Anmeldung ist fehlgeschlagen (Code __code__). Überprüfe deinen Login oder gib in den Geräteeinstellungen einen neuen 2FA Code ein."
   },
   "helpers": {
     "days": "Tg",
