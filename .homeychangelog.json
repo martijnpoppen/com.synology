@@ -205,5 +205,8 @@
   },
   "1.10.8": {
     "en": "FIX: disk usage always showing 0% | FIX: error handling for failed requests | OPT: dependency updates (axios)"
+  },
+  "1.10.9": {
+    "en": "FIX: 2fa login"
   }
 }
